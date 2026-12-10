@@ -26,6 +26,8 @@ curl -s -X POST http://127.0.0.1:4310/api/reset > /dev/null
 
 ### Beat 1 · Fraud Score Release Review *(Tab 1 — Lead Demo)*
 
+*Framing:* Fingerprint already ships specialized fraud models (such as Payment Fraud and Account Takeover); this demo proposes the release-review layer on top of them — frozen cohorts, reproducible release decisions, and append-only late outcome corrections.
+
 1. **Opening view (`rev_pf_held_01` — Payment Fraud):**
    - **Expected:** Top scorecard shows candidate `fs-pf-v2.4` looks better overall (`Fraud Detection 75.0% → 100.0%`, `Overall Legit Challenged 13.8% → 10.8%`), yet **Verdict: HELD** with two blockers:
      - `ios_app_mobile`: legit challenge spikes `5.0% (1/20) → 25.0% (5/20)` (`+20.0pp`).

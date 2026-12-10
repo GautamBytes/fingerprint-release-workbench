@@ -15,7 +15,7 @@ An **independent, strictly local prototype** inspired by [Fingerprint](https://f
 ### The Three Workflows
 
 1. **Fraud Score Release Review (`src/server/fraudEngine.ts`, `FraudScoreReviewView.tsx`)**
-   - Separate multi-label release gates for **Payment Fraud** (`fs-pf-v2.1 → fs-pf-v2.4`, threshold `70`) and **Account Takeover** (`fs-ato-v1.8 → fs-ato-v2.0`, threshold `65`).
+   - Fingerprint already ships specialized fraud models (such as Payment Fraud and Account Takeover); this workbench proposes the **release-review layer** on top of them: frozen cohorts, reproducible release decisions, separate per-model release gates (**Payment Fraud** `fs-pf-v2.1 → fs-pf-v2.4` at threshold `70` and **Account Takeover** `fs-ato-v1.8 → fs-ato-v2.0` at threshold `65`), and late outcome corrections.
    - Freezes event IDs, `outcome_cutoff`, `max_outcome_seq`, model versions, thresholds, and release criteria under a deterministic SHA-256 `snapshotHash` so a second reviewer can reproduce any decision bit-for-bit.
    - Keeps `PENDING` and `UNKNOWN` outcomes strictly separate from `CONFIRMED_LEGITIMATE` denominators.
    - Models reversed disputes as **append-only outcome corrections** (`fs_outcome_events.supersedes_seq`), allowing new reviews to reflect reversals without altering earlier frozen snapshots.
@@ -66,7 +66,7 @@ Open `http://127.0.0.1:4310` in a desktop or mobile browser. Use **Reset Demo** 
 ## Public Sources Referenced
 
 - Fingerprint Fraud Score: https://fingerprint.com/blog/introducing-fraud-score/
-- Fraud Score Multi-Label Roadmap: https://roadmap.fingerprint.com/c/213-fraud-score-multi-label-support
+- Fingerprint Q3 2026 Product Updates (shipped specialized Fraud Score models): https://fingerprint.com/blog/q3-2026-product-updates/
 - Smarter SDK Update Notifications Roadmap: https://roadmap.fingerprint.com/c/212-smarter-sdk-update-notifications
 - JS Agent `get()` `tag` deprecation reference: https://docs.fingerprint.com/reference/js-agent-get-function#tag-deprecated
 - Server API v3-to-v4 Migration Guide: https://docs.fingerprint.com/reference/migrating-from-server-api-v3-to-v4
