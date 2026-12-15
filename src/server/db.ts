@@ -1514,7 +1514,7 @@ export class FingerprintWorkbenchStore {
       const revokedAt = r.revoked_at ? String(r.revoked_at) : null;
       const consumedAt = r.consumed_at ? String(r.consumed_at) : null;
       const consumedByOrderId = r.consumed_by_order_id ? String(r.consumed_by_order_id) : null;
-      const expired = clockMs > Date.parse(payload.expiresAt);
+      const expired = clockMs >= Date.parse(payload.expiresAt);
 
       let status: AgentApprovalRecord["status"] = "ACTIVE";
       if (consumedAt) status = "CONSUMED";
@@ -1679,6 +1679,9 @@ export class FingerprintWorkbenchStore {
   /** Simulator control: advance simulated merchant clock to test approval expiry */
   advanceAgentClockMinutes(minutes: number): AgentWorkbenchPayload {
     return this.withTx(() => {
+      if (!Number.isSafeInteger(minutes) || minutes <= 0 || minutes > 525600) {
+        throw new HttpError(400, "INVALID_CLOCK_STEP", "Advance by one minute to one year.");
+      }
       const currentMs = Date.parse(this.loadAgentClock());
       const nextIso = new Date(currentMs + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
       this.setState("agent_clock_iso", nextIso);
@@ -1927,7 +1930,7 @@ export class FingerprintWorkbenchStore {
       }
 
       // 4. Expiry check against simulated clock
-      if (clockMs > Date.parse(payload.expiresAt)) {
+      if (clockMs >= Date.parse(payload.expiresAt)) {
         const reason = `Approval ${approvalId} expired at ${payload.expiresAt} (current clock ${clockIso}). Fresh customer approval required; zero orders created.`;
         const receipt = recordReceipt({
           approvalId,

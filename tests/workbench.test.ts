@@ -507,6 +507,19 @@ describe("Fingerprint Release Workbench — End-to-End Acceptance Suite", () => 
     expect(store.getDbVerificationCounts().agentOrders).toBe(0);
   });
 
+  it("expires a signed cart at the exact expiry instant", async () => {
+    const approval = store.signCustomerCartApproval({ ttlMinutes: 10 }).activeApproval!;
+    expect(() => store.advanceAgentClockMinutes(-1)).toThrow();
+    const state = store.advanceAgentClockMinutes(10);
+    expect(state.activeApproval?.status).toBe("EXPIRED");
+    const res = await reqJson<{ decision: string }>("/api/agent-receipts/checkout", {
+      method: "POST",
+      body: JSON.stringify({ approvalId: approval.approvalId })
+    });
+    expect(res.data.decision).toBe("BLOCKED_APPROVAL_EXPIRED");
+    expect(store.getDbVerificationCounts().agentOrders).toBe(0);
+  });
+
   it("7. Agent Action Receipts: expired and revoked approvals create zero orders", async () => {
     // Sign approval and advance clock past 10-minute expiry
     const first = await reqJson<AgentWorkbenchPayload>("/api/agent-receipts/approve", {

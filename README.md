@@ -76,7 +76,7 @@ Open `http://127.0.0.1:4310` in a desktop or mobile browser. Use **Reset Demo** 
 
 ---
 
-## Demo Recording Runbook & Screenshots
+## Verification and screenshots
 
-- Recording runbook with exact clicks and expected states: [`docs/demo-recording-runbook.md`](docs/demo-recording-runbook.md)
+- Local verification steps: [`docs/demo-recording-runbook.md`](docs/demo-recording-runbook.md)
 - Local signature screenshots (captured against the production build): `docs/screenshots/`

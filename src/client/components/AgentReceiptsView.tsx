@@ -1,5 +1,6 @@
+import "./agent-receipts.css";
 import { useState } from "react";
-import type { AgentWorkbenchPayload, CartDiffEntry } from "../../shared/types";
+import type { AgentWorkbenchPayload, AgentCheckoutDecisionCode } from "../../shared/types";
 import { api, type AgentCheckoutResponse } from "../api";
 
 interface Props {
@@ -13,235 +14,292 @@ function fmtUsd(cents: number): string {
 
 export function AgentReceiptsView({ data, onUpdated }: Props) {
   const [busy, setBusy] = useState(false);
-  const [lastDecision, setLastDecision] = useState<{
-    tone: "green" | "amber" | "red" | "blue";
-    title: string;
-    detail: string;
-    diff: CartDiffEntry[];
-    concurrentSummary?: string;
-  } | null>(null);
+  const [results, setResults] = useState<AgentCheckoutResponse[]>([]);
+  const [error, setError] = useState("");
+  const active = data.activeApproval;
+  const persistedOrder = data.orders[0];
+  const signed = active?.payload;
+  const cart = data.currentCart;
+  const cartDrifted = active?.status === "ACTIVE" && signed?.cartHash !== cart.cartHash;
+  const delta = signed ? cart.totalCents - signed.totalCents : 0;
+  const hasWarranty = cart.items.some((item) => item.sku === "NS-WAR-045");
+  const sameOrder =
+    results.length === 2 && !!results[0].order && results[0].order.orderId === results[1].order?.orderId;
+  const last = results.find((r) => r.httpStatus !== 200) ?? results.at(-1);
+  const expired =
+    active?.status === "ACTIVE" && Date.parse(active.payload.expiresAt) <= Date.parse(data.simulatedClockIso);
+  const labels: Record<AgentCheckoutDecisionCode, string> = {
+    REAPPROVAL_REQUIRED_CART_MUTATED: "Blocked · Cart changed",
+    BLOCKED_APPROVAL_EXPIRED: "Blocked · Approval expired",
+    BLOCKED_APPROVAL_REVOKED: "Blocked · Approval revoked",
+    BLOCKED_NO_APPROVAL: "Blocked · Approval missing",
+    BLOCKED_SIGNATURE_INVALID: "Blocked · Invalid signature",
+    BLOCKED_APPROVAL_ALREADY_CONSUMED: "Blocked · Approval already used",
+    APPROVED_ORDER_CREATED: "Order recorded",
+    IDEMPOTENT_REPLAY_SAME_ORDER: "Original order returned"
+  };
+  const status = persistedOrder
+    ? "Order recorded"
+    : active?.status === "REVOKED"
+      ? "Approval revoked"
+      : expired || active?.status === "EXPIRED"
+        ? "Approval expired"
+        : cartDrifted
+          ? "Cart changed"
+          : active
+            ? "Approval signed"
+            : "Awaiting approval";
 
-  async function handleSignApproval() {
+  async function run(task: () => Promise<AgentWorkbenchPayload>) {
+    if (busy) return;
     setBusy(true);
-    setLastDecision(null);
+    setError("");
+    setResults([]);
     try {
-      const next = await api.signAgentApproval(10);
-      onUpdated(next);
-      const ap = next.activeApproval;
-      setLastDecision({
-        tone: "blue",
-        title: `Customer Signed Approval ${ap?.approvalId}`,
-        detail: `Local Ed25519 signature bound to ${next.agentIdentity.agentId}, ${next.merchantId}, exact cart hash ${ap?.payload.cartHash.slice(0, 12)}, total ${fmtUsd(ap?.payload.totalCents ?? 0)} USD, expires ${ap?.payload.expiresAt}.`,
-        diff: []
-      });
+      onUpdated(await task());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the checkout. Refresh before trying again.");
     } finally {
       setBusy(false);
     }
   }
-
-  async function handleMutateCart(mode: "price_increase" | "add_warranty" | "reset_cart") {
-    setBusy(true);
-    setLastDecision(null);
-    try {
-      const next = await api.mutateAgentCart(mode);
-      onUpdated(next);
-      setLastDecision({
-        tone: "amber",
-        title:
-          mode === "reset_cart"
-            ? "Cart Restored to Initial Items"
-            : "Cart Mutated After Approval (Simulated Drift / Prompt Injection)",
-        detail:
-          mode === "reset_cart"
-            ? `Cart reset to ${fmtUsd(next.currentCart.totalCents)} USD.`
-            : `Live cart total is now ${fmtUsd(next.currentCart.totalCents)} USD (hash ${next.currentCart.cartHash.slice(0, 12)}). Submit checkout to verify that the mismatch blocks payment and demands fresh approval.`,
-        diff: []
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleAdvanceClock() {
-    setBusy(true);
-    setLastDecision(null);
-    try {
-      const next = await api.advanceAgentClock(15);
-      onUpdated(next);
-      setLastDecision({
-        tone: "amber",
-        title: "Simulated Clock Advanced +15 Minutes",
-        detail: `Merchant clock is now ${next.simulatedClockIso}. Any earlier 10-minute approval is now expired.`,
-        diff: []
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRevokeApproval() {
-    setBusy(true);
-    setLastDecision(null);
-    try {
-      const next = await api.revokeAgentApproval(data.activeApproval?.approvalId);
-      onUpdated(next);
-      setLastDecision({
-        tone: "red",
-        title: `Customer Revoked Approval ${data.activeApproval?.approvalId ?? ""}`,
-        detail: "Revocation recorded in SQLite. Any checkout attempt using this approval will be blocked with zero orders created.",
-        diff: []
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function applyCheckoutResult(res: AgentCheckoutResponse, concurrentSummary?: string) {
-    onUpdated(res.workbench);
-    const tone =
-      res.httpStatus === 200
-        ? "green"
-        : res.decision === "REAPPROVAL_REQUIRED_CART_MUTATED"
-          ? "amber"
-          : "red";
-    setLastDecision({
-      tone,
-      title: `[HTTP ${res.httpStatus}] ${res.decision.replace(/_/g, " ")}`,
-      detail: res.reason,
-      diff: res.receipt.cartDiff,
-      concurrentSummary
+  function submit(concurrent: boolean) {
+    return run(async () => {
+      const send = () => api.submitAgentCheckoutRaw(active?.approvalId);
+      const responses = concurrent ? await Promise.all([send(), send()]) : [await send()];
+      setResults(responses);
+      return responses.reduce((latest, r) =>
+        r.workbench.receipts.length > latest.workbench.receipts.length ? r : latest
+      ).workbench;
     });
   }
-
-  async function handleSingleCheckout() {
-    setBusy(true);
-    setLastDecision(null);
-    try {
-      const res = await api.submitAgentCheckoutRaw(data.activeApproval?.approvalId);
-      applyCheckoutResult(res);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleConcurrentCheckoutRetries() {
-    setBusy(true);
-    setLastDecision(null);
-    try {
-      // Fire TWO truly concurrent HTTP POST checkout requests for the exact same checkout + approval!
-      const [resA, resB] = await Promise.all([
-        api.submitAgentCheckoutRaw(data.activeApproval?.approvalId),
-        api.submitAgentCheckoutRaw(data.activeApproval?.approvalId)
-      ]);
-      const latest = resB.workbench.receipts.length >= resA.workbench.receipts.length ? resB : resA;
-      const orderIds = [resA.order?.orderId ?? "none", resB.order?.orderId ?? "none"];
-      const sameOrder =
-        resA.httpStatus === 200 &&
-        resB.httpStatus === 200 &&
-        resA.order?.orderId !== undefined &&
-        resA.order?.orderId === resB.order?.orderId;
-      const summary = sameOrder
-        ? `Concurrent retry check passed: Request #1 (HTTP ${resA.httpStatus}, ${resA.decision}) & Request #2 (HTTP ${resB.httpStatus}, ${resB.decision}) both resolved to the EXACT same order ${orderIds[0]}. Total persisted orders in SQLite: ${latest.workbench.orders.length}.`
-        : `Concurrent results: Req #1 HTTP ${resA.httpStatus} (${resA.decision}, order ${orderIds[0]}) · Req #2 HTTP ${resB.httpStatus} (${resB.decision}, order ${orderIds[1]}) · Persisted orders: ${latest.workbench.orders.length}.`;
-
-      applyCheckoutResult(latest, summary);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const active = data.activeApproval;
-  const persistedOrder = data.orders[0] ?? null;
-  const cartDrifted =
-    active !== null &&
-    active.status === "ACTIVE" &&
-    active.payload.cartHash !== data.currentCart.cartHash;
-
   return (
-    <div className="stack-lg">
-      {/* Header & Three Evidence Panels Together */}
-      <section className="card stack-md">
-        <div className="row-between">
-          <div>
-            <div className="eyebrow">
-              Merchant Operations Review · AP2-Informed Local Proof of Concept
-            </div>
-            <h2 className="section-title" style={{ marginTop: 4 }}>
-              Agent Action Receipts — {data.merchantName}
-            </h2>
-            <p className="section-sub">
-              Combines three distinct pieces of evidence on one screen: synthetic agent identity,
-              customer’s signed single-checkout approval, and the merchant’s atomic decision
-              receipt.
-            </p>
-          </div>
-          <div className="row">
-            <span className="badge badge-neutral mono">Checkout {data.checkoutId}</span>
-            <span className="badge badge-neutral mono">Clock {data.simulatedClockIso}</span>
-            <span
-              className={`badge ${data.orders.length > 0 ? "badge-green" : "badge-neutral"}`}
-              data-testid="persisted-orders-badge"
-            >
-              Persisted Orders: {data.orders.length}
+    <div className="ar-view">
+      <div className="row-between ar-head">
+        <div>
+          <h2 className="section-title">Agent action receipts</h2>
+          <p className="section-sub">
+            {data.agentIdentity.agentName} · {data.merchantName} · Simulated checkout
+          </p>
+        </div>
+        <div className="row ar-actions">
+          <button
+            className="btn btn-primary"
+            data-testid="sign-approval-btn"
+            disabled={busy || !!persistedOrder}
+            onClick={() => run(() => api.signAgentApproval(10))}
+          >
+            {active ? "Approve again" : "Approve cart"}
+          </button>
+          <button
+            className="btn btn-dark"
+            data-testid="submit-agent-checkout-btn"
+            disabled={busy}
+            onClick={() => submit(false)}
+          >
+            Submit checkout
+          </button>
+          <button
+            className="btn"
+            data-testid="submit-concurrent-checkout-btn"
+            disabled={busy}
+            onClick={() => submit(true)}
+          >
+            Send 2 requests
+          </button>
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="callout callout-red">
+          {error}
+        </p>
+      )}
+      <div className="ar-pair">
+        <section className="ar-sheet">
+          <div className="row-between">
+            <h3 className="card-title">Customer cart</h3>
+            <span className="ar-tag">
+              {active
+                ? active.signatureAlgorithm + (active.signatureValid ? " · Signed" : " · Invalid")
+                : "Unsigned"}
             </span>
           </div>
-        </div>
-
-        {/* Decision Feedback Banner + Exact Cart Diff */}
-        {lastDecision && (
           <div
-            className={`callout callout-${lastDecision.tone} stack-sm`}
+            className="ar-table"
+            data-testid="cart-diff-table"
+            role="region"
+            aria-label="Current storefront cart items"
+          >
+            <div className="ar-line ar-col">
+              <span>Item</span>
+              <span>Approved</span>
+              <span>Current</span>
+            </div>
+            {cart.items.map((item) => {
+              const prior = signed?.items.find((x) => x.sku === item.sku);
+              const changed = !!signed && prior?.unitPriceCents !== item.unitPriceCents;
+              return (
+                <div className="ar-line" key={item.sku} data-change={changed}>
+                  <span title={item.sku}>
+                    {item.title.replace(" (Unapproved Add-On)", "")}
+                    {item.qty > 1 && " × " + item.qty}
+                  </span>
+                  <span>{prior ? fmtUsd(prior.qty * prior.unitPriceCents) : signed ? "Added" : "—"}</span>
+                  <b>{fmtUsd(item.qty * item.unitPriceCents)}</b>
+                </div>
+              );
+            })}
+            {signed?.items
+              .filter((i) => !cart.items.some((x) => x.sku === i.sku))
+              .map((item) => (
+                <div className="ar-line" key={item.sku} data-change="true">
+                  <span>{item.title}</span>
+                  <span>{fmtUsd(item.qty * item.unitPriceCents)}</span>
+                  <b>Removed</b>
+                </div>
+              ))}
+            <div className="ar-line ar-total">
+              <b>Total · USD</b>
+              <b>{signed ? fmtUsd(signed.totalCents) : "—"}</b>
+              <b>{fmtUsd(cart.totalCents)}</b>
+            </div>
+          </div>
+        </section>
+        <section
+          className="ar-sheet ar-receipt"
+          data-status={persistedOrder ? "complete" : last || cartDrifted || expired ? "warn" : "normal"}
+        >
+          <div className="row-between">
+            <h3 className="card-title">Merchant receipt</h3>
+            <span data-testid="persisted-orders-badge" className="ar-tag">
+              {data.orders.length} {data.orders.length === 1 ? "order" : "orders"} saved
+            </span>
+          </div>
+          <div
+            className="ar-status"
+            key={last?.receipt.receiptId ?? status}
             role="status"
             data-testid="agent-decision-banner"
           >
-            <div className="row-between">
-              <strong>{lastDecision.title}</strong>
-              <button type="button" className="btn btn-sm" onClick={() => setLastDecision(null)}>
-                Dismiss
-              </button>
-            </div>
-            <div>{lastDecision.detail}</div>
-            {lastDecision.concurrentSummary && (
-              <div
-                style={{ fontWeight: 600, marginTop: 4 }}
-                data-testid="concurrent-retry-summary"
-              >
-                {lastDecision.concurrentSummary}
+            <h3>{sameOrder ? "Two requests, one order" : last ? labels[last.decision] : status}</h3>
+            {sameOrder && (
+              <div data-testid="concurrent-retry-summary">
+                Both requests returned <b className="mono">{persistedOrder?.orderId}</b>.
               </div>
             )}
-            {lastDecision.diff.length > 0 && (
-              <div className="table-scroll" style={{ marginTop: 6 }} data-testid="cart-diff-table">
-                <table className="data-table" style={{ minWidth: 480 }}>
-                  <thead>
-                    <tr>
-                      <th>Change</th>
-                      <th>Item</th>
-                      <th>Customer Approved</th>
-                      <th>Current Live Cart</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lastDecision.diff.map((d, idx) => (
-                      <tr key={`${d.kind}_${idx}`}>
-                        <td>
-                          <span className="badge badge-amber">{d.kind.replace(/_/g, " ")}</span>
-                        </td>
-                        <td style={{ fontWeight: 600 }}>
-                          {d.title} {d.sku ? <span className="meta-muted mono">({d.sku})</span> : ""}
-                        </td>
-                        <td className="mono">{d.approvedValue}</td>
-                        <td className="mono" style={{ color: "var(--red)", fontWeight: 600 }}>
-                          {d.currentValue}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            {!sameOrder && (
+              <p>
+                {last?.receipt.cartDiff.length || cartDrifted
+                  ? (delta > 0 ? "+" : "") +
+                    fmtUsd(delta) +
+                    " since approval. Review the new total before approving again."
+                  : persistedOrder
+                    ? fmtUsd(persistedOrder.totalCents) + " recorded against this checkout."
+                    : !active
+                      ? "Only the customer can authorize this exact cart. The signature lasts ten minutes."
+                      : active.status === "ACTIVE" && !expired
+                        ? "Try changing the cart, or send two checkouts at once to test duplicate handling."
+                        : "A new signature is required before checkout."}
+              </p>
             )}
+            {results.map((r, i) => (
+              <div className="ar-response" key={r.receipt.receiptId}>
+                <span>Request {i + 1}</span>
+                <b>
+                  {r.idempotentReplay
+                    ? "Existing order"
+                    : r.httpStatus === 200
+                      ? "Order created"
+                      : "No order created"}
+                </b>
+                <span className="mono">HTTP {r.httpStatus}</span>
+              </div>
+            ))}
+          </div>
+          <div className="ar-strip">
+            <span>Checkout</span>
+            <span className="mono">{data.checkoutId}</span>
+          </div>
+        </section>
+      </div>
+      <section className="ar-sim row" data-testid="agent-simulator-zone">
+        <span className="eyebrow">Simulation</span>
+        <button
+          className="btn btn-sm"
+          data-testid="mutate-add-item-btn"
+          disabled={busy || !!persistedOrder || hasWarranty}
+          onClick={() => run(() => api.mutateAgentCart("add_warranty"))}
+        >
+          Add warranty +$45
+        </button>
+        <button
+          className="btn btn-sm"
+          data-testid="mutate-price-btn"
+          disabled={busy || !!persistedOrder}
+          onClick={() => run(() => api.mutateAgentCart("price_increase"))}
+        >
+          Raise price +$30
+        </button>
+        <button
+          className="btn btn-sm"
+          data-testid="advance-clock-btn"
+          disabled={busy}
+          onClick={() => run(() => api.advanceAgentClock(15))}
+        >
+          Advance 15 min
+        </button>
+        <button
+          className="btn btn-sm"
+          data-testid="restore-cart-btn"
+          disabled={busy || !!persistedOrder}
+          onClick={() => run(() => api.mutateAgentCart("reset_cart"))}
+        >
+          Restore cart
+        </button>
+        {active?.status === "ACTIVE" && (
+          <button
+            className="btn btn-danger-outline btn-sm"
+            data-testid="revoke-approval-btn"
+            disabled={busy}
+            onClick={() => run(() => api.revokeAgentApproval(active.approvalId))}
+          >
+            Revoke approval
+          </button>
+        )}
+        <span className="meta-muted mono">{data.simulatedClockIso.slice(11, 16)} UTC</span>
+      </section>
+      <details className="ar-details">
+        <summary>Agent identity, signature & order details</summary>
+        <p className="meta-muted">Merchant clock · {data.simulatedClockIso}</p>
+        {last && (
+          <p className="mono">
+            {last.decision} · {last.reason}
+          </p>
+        )}
+        {signed && (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>SKU</th>
+                  <th>Item</th>
+                  <th>Quantity</th>
+                  <th>Unit price</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cart.items.map((i) => (
+                  <tr key={i.sku}>
+                    <td>{i.sku}</td>
+                    <td>{i.title}</td>
+                    <td>{i.qty}</td>
+                    <td>{fmtUsd(i.unitPriceCents)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-
         {/* THREE DISTINCT EVIDENCE PANELS SIDE-BY-SIDE */}
         <div className="grid-3">
           {/* Evidence 1: Synthetic Agent Identity Result */}
@@ -308,8 +366,7 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
             {active ? (
               <div className="stack-sm" style={{ fontSize: 12.5 }}>
                 <div>
-                  <strong>Approval ID:</strong>{" "}
-                  <span className="mono">{active.approvalId}</span> ·{" "}
+                  <strong>Approval ID:</strong> <span className="mono">{active.approvalId}</span> ·{" "}
                   <span className="badge badge-green">
                     {active.signatureAlgorithm} {active.signatureValid ? "Valid" : "Invalid"}
                   </span>
@@ -347,8 +404,7 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
             ) : (
               <div className="meta-muted">
                 No signed customer approval yet. Approve the current cart below to issue a local
-                Ed25519-signed approval bound to this exact cart, merchant, agent, total, and
-                expiry.
+                Ed25519-signed approval bound to this exact cart, merchant, agent, total, and expiry.
               </div>
             )}
           </div>
@@ -367,8 +423,7 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
             {persistedOrder ? (
               <div className="stack-sm" style={{ fontSize: 12.5 }} data-testid="persisted-order-card">
                 <div>
-                  <strong>Order ID:</strong>{" "}
-                  <strong className="mono">{persistedOrder.orderId}</strong>
+                  <strong>Order ID:</strong> <strong className="mono">{persistedOrder.orderId}</strong>
                 </div>
                 <div>
                   <strong>Settled Total:</strong>{" "}
@@ -385,17 +440,15 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
                   <span className="mono">{persistedOrder.receiptHash.slice(0, 16)}…</span>
                 </div>
                 <div className="meta-muted">
-                  Persisted in SQLite <span className="mono">agent_orders</span> (strictly 1 order
-                  per checkout).
+                  Persisted in SQLite <span className="mono">agent_orders</span> (strictly 1 order per
+                  checkout).
                 </div>
               </div>
             ) : (
               <div className="stack-sm" style={{ fontSize: 12.5 }}>
                 <div>
                   <strong>Live Cart Total:</strong>{" "}
-                  <strong className="mono tabular">
-                    {fmtUsd(data.currentCart.totalCents)} USD
-                  </strong>
+                  <strong className="mono tabular">{fmtUsd(data.currentCart.totalCents)} USD</strong>
                 </div>
                 <div>
                   <strong>Live Cart Hash:</strong>{" "}
@@ -410,155 +463,13 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
             )}
           </div>
         </div>
-
-        {/* Live Storefront Cart + Customer / Agent Actions */}
-        <div className="stack-sm">
-          <div className="row-between">
-            <h3 className="card-title">
-              Current Mock Storefront Cart ({fmtUsd(data.currentCart.totalCents)} USD)
-            </h3>
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => void handleSignApproval()}
-                disabled={busy || Boolean(persistedOrder)}
-                data-testid="sign-approval-btn"
-              >
-                {active ? "Customer: Re-Approve Current Cart (Ed25519)" : "Customer: Approve Cart (Sign Ed25519)"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-dark btn-sm"
-                onClick={() => void handleSingleCheckout()}
-                disabled={busy}
-                data-testid="submit-agent-checkout-btn"
-              >
-                Agent: Submit Checkout
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleConcurrentCheckoutRetries()}
-                disabled={busy}
-                data-testid="submit-concurrent-checkout-btn"
-              >
-                Submit 2 Concurrent Retries (Atomic Test)
-              </button>
-              {active && active.status === "ACTIVE" && (
-                <button
-                  type="button"
-                  className="btn btn-danger-outline btn-sm"
-                  onClick={() => void handleRevokeApproval()}
-                  disabled={busy}
-                  data-testid="revoke-approval-btn"
-                >
-                  Revoke Approval
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className="table-scroll"
-            role="region"
-            aria-label="Current storefront cart items"
-            tabIndex={0}
-          >
-            <table className="data-table" style={{ minWidth: 520 }}>
-              <thead>
-                <tr>
-                  <th>SKU</th>
-                  <th>Item</th>
-                  <th>Qty</th>
-                  <th>Unit Price</th>
-                  <th>Line Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.currentCart.items.map((item) => (
-                  <tr key={item.sku}>
-                    <td className="mono">{item.sku}</td>
-                    <td style={{ fontWeight: 600 }}>{item.title}</td>
-                    <td className="mono tabular">{item.qty}</td>
-                    <td className="mono tabular">{fmtUsd(item.unitPriceCents)}</td>
-                    <td className="mono tabular">{fmtUsd(item.qty * item.unitPriceCents)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      {/* Clearly Separated Simulator Controls */}
-      <section className="simulator-zone" data-testid="agent-simulator-zone">
-        <div className="row-between">
-          <div className="row">
-            <span className="simulator-tag">Simulated Storefront Mutators · Demo Controls Only</span>
-            <strong>Test Post-Approval Drift, Expiry & Revocation</strong>
-          </div>
-          <span className="meta-muted">Zero live payments · Local SQLite WAL + Ed25519</span>
-        </div>
-
-        <div className="row">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleMutateCart("price_increase")}
-            disabled={busy || Boolean(persistedOrder)}
-            data-testid="mutate-price-btn"
-          >
-            Mutate Cart: Bump Camera Price (+$30)
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleMutateCart("add_warranty")}
-            disabled={busy || Boolean(persistedOrder)}
-            data-testid="mutate-add-item-btn"
-          >
-            Mutate Cart: Inject Unapproved Add-On (+$45)
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleAdvanceClock()}
-            disabled={busy}
-            data-testid="advance-clock-btn"
-          >
-            Advance Simulated Clock (+15 min → Expire)
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handleMutateCart("reset_cart")}
-            disabled={busy || Boolean(persistedOrder)}
-            data-testid="restore-cart-btn"
-          >
-            Restore Original Cart
-          </button>
-        </div>
-      </section>
-
-      {/* Append-Only Merchant Decision Receipts Log */}
-      <section className="card stack-md">
-        <div className="row-between">
-          <div>
-            <h3 className="card-title">
-              Persisted Merchant Decision Receipts ({data.receipts.length})
-            </h3>
-            <p className="section-sub">
-              Append-only audit trail recording every allowed, blocked, mutated, expired, revoked,
-              and idempotent checkout attempt.
-            </p>
-          </div>
-        </div>
-
+      </details>
+      <details className="ar-details">
+        <summary>Merchant decision receipts · {data.receipts.length}</summary>
         {data.receipts.length === 0 ? (
           <div className="card-subtle meta-muted">
-            No checkout decisions recorded yet. Approve the cart and test a mutation, expiry,
-            revocation, or concurrent atomic checkout above.
+            No checkout decisions recorded yet. Approve the cart and test a mutation, expiry, revocation, or
+            concurrent atomic checkout above.
           </div>
         ) : (
           <div
@@ -603,7 +514,11 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
                       </div>
                     </td>
                     <td className="mono">
-                      {r.orderId ? <strong>{r.orderId}</strong> : <span className="meta-muted">none (0 created)</span>}
+                      {r.orderId ? (
+                        <strong>{r.orderId}</strong>
+                      ) : (
+                        <span className="meta-muted">none (0 created)</span>
+                      )}
                     </td>
                     <td>
                       <div>{r.reason}</div>
@@ -622,7 +537,7 @@ export function AgentReceiptsView({ data, onUpdated }: Props) {
             </table>
           </div>
         )}
-      </section>
+      </details>
     </div>
   );
 }

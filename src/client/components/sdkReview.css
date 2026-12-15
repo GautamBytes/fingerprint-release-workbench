@@ -1,0 +1,177 @@
+.sdk-screen {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sdk-toggle {
+  display: inline-flex;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border-radius: 11px;
+}
+.sdk-toggle button {
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink-muted);
+  padding: 8px 13px;
+  font-size: 13px;
+}
+.sdk-toggle [aria-pressed="true"] {
+  background: var(--ink);
+  color: white;
+}
+.sdk-summary {
+  display: grid;
+  gap: 16px;
+}
+.sdk-summary h3 {
+  margin: 9px 0 4px;
+  font-size: clamp(20px, 2vw, 26px);
+  line-height: 1.19;
+  letter-spacing: -0.04em;
+}
+.sdk-runner,
+.sdk-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.sdk-mapping {
+  color: var(--ink-muted);
+  gap: 10px 24px;
+  font-size: 13px;
+}
+.sdk-screen code {
+  font:
+    12px/1.5 "JetBrains Mono",
+    monospace;
+  overflow-wrap: anywhere;
+  color: var(--ink-secondary);
+}
+.sdk-mapping code {
+  margin-left: 4px;
+}
+.sdk-past {
+  font-size: 13px;
+  color: var(--amber);
+}
+.sdk-flow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 34px;
+}
+.sdk-flow + .sdk-flow {
+  margin-top: 9px;
+}
+.sdk-flow > div {
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  display: grid;
+  gap: 3px;
+  padding: 13px 16px;
+  position: relative;
+}
+.sdk-flow > div + div::before {
+  content: "→";
+  position: absolute;
+  top: 50%;
+  left: -27px;
+  transform: translateY(-50%);
+  font-size: 21px;
+  color: var(--ink-muted);
+}
+.sdk-flow small {
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.sdk-flow b {
+  font-size: 21px;
+  letter-spacing: -0.03em;
+}
+.sdk-flow .sdk-ok {
+  color: var(--green);
+  background: var(--green-bg);
+}
+.sdk-flow .sdk-lost {
+  color: var(--red);
+  background: var(--red-bg);
+}
+.sdk-details {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 85px;
+}
+.sdk-details summary {
+  padding: 14px 0;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sdk-details[open] {
+  padding-bottom: 15px;
+}
+.sdk-details .card {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.sdk-details p {
+  margin: 0 0 16px;
+}
+.sdk-details .code-block {
+  max-height: 345px;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sdk-flow > div {
+    animation: sdk-fade 0.24s ease-out backwards;
+  }
+  .sdk-flow > div:nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .sdk-flow > div:nth-child(3) {
+    animation-delay: 0.16s;
+  }
+  @keyframes sdk-fade {
+    from {
+      opacity: 0.35;
+      transform: translateX(-4px);
+    }
+  }
+}
+@media (max-width: 760px) {
+  .sdk-flow {
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .sdk-flow > div + div::before {
+    top: -11px;
+    left: 50%;
+    transform: translate(-50%, -50%) rotate(90deg);
+    font-size: 17px;
+  }
+  .sdk-summary {
+    padding: 14px;
+  }
+  .sdk-flow > div {
+    padding: 10px;
+  }
+  .sdk-runner button {
+    flex-grow: 1;
+    padding: 8px;
+  }
+  .sdk-toggle {
+    max-width: 100%;
+  }
+}

@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type {
-  AgentWorkbenchPayload,
-  FraudScoreWorkbenchPayload,
-  SdkReadinessPayload
-} from "../shared/types";
+import type { AgentWorkbenchPayload, FraudScoreWorkbenchPayload, SdkReadinessPayload } from "../shared/types";
 import { api } from "./api";
 import { AgentReceiptsView } from "./components/AgentReceiptsView";
 import { FraudScoreReviewView } from "./components/FraudScoreReviewView";
@@ -12,10 +8,14 @@ import { SdkUpgradeReadinessView } from "./components/SdkUpgradeReadinessView";
 type ActiveTab = "fraud" | "sdk" | "agent";
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("fraud");
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const tab = location.hash.slice(1);
+    return tab === "agent" || tab === "sdk" ? tab : "fraud";
+  });
   const [fraudData, setFraudData] = useState<FraudScoreWorkbenchPayload | null>(null);
   const [sdkData, setSdkData] = useState<SdkReadinessPayload | null>(null);
   const [agentData, setAgentData] = useState<AgentWorkbenchPayload | null>(null);
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [resetting, setResetting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -31,6 +31,8 @@ export function App() {
       setFraudData(f);
       setSdkData(s);
       setAgentData(a);
+    } catch {
+      setBanner("Could not load the storefront. Refresh to reconnect.");
     } finally {
       setLoading(false);
     }
@@ -48,141 +50,66 @@ export function App() {
       setFraudData(res.fraudScore);
       setSdkData(res.sdkReadiness);
       setAgentData(res.agentReceipts);
-      setBanner("Demo reset cleanly to deterministic seed state in local SQLite WAL.");
+      setRevision((n) => n + 1);
+      navigate("fraud");
+    } catch {
+      setBanner("Reset failed. Check the local server and try again.");
     } finally {
       setResetting(false);
     }
   }
 
-  const pfReview = fraudData?.reviews.find((r) => r.reviewId === "rev_pf_held_01") ?? null;
-  const atoReview = fraudData?.reviews.find((r) => r.reviewId === "rev_ato_pass_01") ?? null;
+  function navigate(id: ActiveTab) {
+    setActiveTab(id);
+    history.replaceState(null, "", "#" + id);
+    window.scrollTo(0, 0);
+  }
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <div className="topbar-row">
-            <div className="brand">
-              <div className="brand-mark" aria-hidden="true">
-                fr
-              </div>
-              <div>
-                <h1 className="brand-title">Fingerprint Release Workbench</h1>
-                <p className="brand-sub">
-                  Shared Synthetic Storefront: <strong>Northstar Goods</strong>{" "}
-                  <span className="mono">(northstar-goods.local)</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="topbar-actions">
-              <span className="badge badge-orange">Independent Local Prototype</span>
+      <header className="fp-head">
+        <div>
+          <h1>
+            <svg
+              width="30"
+              height="30"
+              viewBox="0 0 32 32"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3 13C6 -1 26 -1 29 13M3 18C3 7 14 3 21 7S25 23 29 25M4 23C10 20 4 10 15 10S20 23 25 28M8 27C15 23 9 14 15 14S16 23 20 30M15 18Q16 27 13 30" />
+            </svg>
+            Fingerprint
+          </h1>
+          <nav aria-label="Workbench">
+            {(["fraud", "sdk", "agent"] as const).map((id, i) => (
               <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleResetDemo()}
-                disabled={resetting}
-                data-testid="reset-demo-btn"
+                key={id}
+                data-testid={"tab-" + id}
+                aria-current={id === activeTab ? "page" : undefined}
+                onClick={() => navigate(id)}
               >
-                {resetting ? "Resetting..." : "Reset Demo"}
+                {["Fraud scores", "SDK upgrade", "Agent receipts"][i]}
               </button>
-            </div>
-          </div>
-
-          <div className="prototype-banner">
-            <span>
-              <strong>Independent Fingerprint-inspired prototype:</strong> Uses synthetic events,
-              local mock APIs, and SQLite WAL. Not affiliated with Fingerprint; zero live calls,
-              real device collection, or payment processing.
-            </span>
-            <span className="meta-muted mono">SQLite WAL · Local Ed25519 · Offline</span>
-          </div>
-
-          <nav className="tabs-row" aria-label="Workbench demos">
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === "fraud" ? "active" : ""}`}
-              onClick={() => setActiveTab("fraud")}
-              data-testid="tab-fraud"
-            >
-              <span className="row" style={{ gap: 8 }}>
-                <span className="tab-index">1</span>
-                <span>Fraud Score Release Review</span>
-              </span>
-              {pfReview && (
-                <span className="badge badge-amber">
-                  PF {pfReview.verdict} · ATO{" "}
-                  {atoReview?.verdict === "APPROVED" ? "APPROVED FOR PROMOTION" : "READY"}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === "sdk" ? "active" : ""}`}
-              onClick={() => setActiveTab("sdk")}
-              data-testid="tab-sdk"
-            >
-              <span className="row" style={{ gap: 8 }}>
-                <span className="tab-index">2</span>
-                <span>SDK Upgrade Readiness</span>
-              </span>
-              {sdkData && (
-                <span
-                  className={`badge ${
-                    sdkData.overallVerdict === "UPGRADE_READY"
-                      ? "badge-green"
-                      : sdkData.overallVerdict === "UPGRADE_BLOCKED"
-                        ? "badge-red"
-                        : sdkData.overallVerdict === "NEEDS_RERUN" ||
-                            sdkData.overallVerdict === "IN_PROGRESS"
-                          ? "badge-amber"
-                          : "badge-neutral"
-                  }`}
-                  data-testid="tab-sdk-badge"
-                >
-                  {sdkData.overallVerdict === "NEEDS_RERUN"
-                    ? "Needs Rerun"
-                    : sdkData.overallVerdict === "IN_PROGRESS"
-                      ? "In Progress"
-                      : sdkData.overallVerdict.replace(/_/g, " ")}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`tab-btn ${activeTab === "agent" ? "active" : ""}`}
-              onClick={() => setActiveTab("agent")}
-              data-testid="tab-agent"
-            >
-              <span className="row" style={{ gap: 8 }}>
-                <span className="tab-index">3</span>
-                <span>Agent Action Receipts</span>
-              </span>
-              {agentData && (
-                <span
-                  className={`badge ${
-                    agentData.orders.length > 0
-                      ? "badge-green"
-                      : agentData.activeApproval?.status === "ACTIVE"
-                        ? "badge-blue"
-                        : "badge-neutral"
-                  }`}
-                >
-                  {agentData.orders.length > 0
-                    ? `${agentData.orders.length} Order Persisted`
-                    : agentData.activeApproval
-                      ? agentData.activeApproval.status
-                      : "Awaiting Approval"}
-                </span>
-              )}
-            </button>
+            ))}
           </nav>
+          <div className="row">
+            <small>Local demo</small>
+            <button
+              className="btn btn-sm"
+              data-testid="reset-demo-btn"
+              disabled={resetting || loading}
+              onClick={() => void handleResetDemo()}
+            >
+              {resetting ? "Resetting…" : "Reset demo"}
+            </button>
+          </div>
         </div>
       </header>
-
-      <main className="main-content">
+      <main className="main-content" key={revision}>
         {banner && (
           <div className="callout callout-blue row-between" role="status">
             <span>{banner}</span>
@@ -196,17 +123,14 @@ export function App() {
           <div className="card">Loading local workbench...</div>
         ) : (
           <>
-            {activeTab === "fraud" && (
-              <FraudScoreReviewView data={fraudData} onUpdated={setFraudData} />
-            )}
-            {activeTab === "sdk" && (
-              <SdkUpgradeReadinessView data={sdkData} onUpdated={setSdkData} />
-            )}
-            {activeTab === "agent" && (
-              <AgentReceiptsView data={agentData} onUpdated={setAgentData} />
-            )}
+            {activeTab === "fraud" && <FraudScoreReviewView data={fraudData} onUpdated={setFraudData} />}
+            {activeTab === "sdk" && <SdkUpgradeReadinessView data={sdkData} onUpdated={setSdkData} />}
+            {activeTab === "agent" && <AgentReceiptsView data={agentData} onUpdated={setAgentData} />}
           </>
         )}
+        <footer className="fp-foot">
+          Northstar Goods · Independent prototype with synthetic events and simulated orders
+        </footer>
       </main>
     </div>
   );
