@@ -1,5 +1,7 @@
 # Fingerprint Release Workbench *(Independent Local Prototype)*
 
+[Watch the 3:03 demo](https://drive.google.com/file/d/1qMFoG0PZ7i5kwj5UPfrzJcbZ2Ez3G6Kr/view)
+
 An **independent, strictly local prototype** inspired by [Fingerprint](https://fingerprint.com/) demonstrating three end-to-end fraud & developer-experience workflows on top of one shared synthetic storefront (**Northstar Goods**, `northstar-goods.local`).
 
 > **Scope & Independence:** This application is an independent portfolio prototype built with React, TypeScript, Node.js, and SQLite WAL. It is **not** affiliated with Fingerprint and makes **zero** live Fingerprint API calls, real browser/device data collection, payment network calls, or external requests.
@@ -78,5 +80,5 @@ Open `http://127.0.0.1:4310` in a desktop or mobile browser. Use **Reset Demo** 
 
 ## Verification and screenshots
 
-- Local verification steps: [`docs/demo-recording-runbook.md`](docs/demo-recording-runbook.md)
+- Local verification steps: [`docs/local-verification.md`](docs/local-verification.md)
 - Local signature screenshots (captured against the production build): `docs/screenshots/`
